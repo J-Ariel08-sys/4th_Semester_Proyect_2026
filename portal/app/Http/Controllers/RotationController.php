@@ -85,11 +85,20 @@ class RotationController extends Controller
 
     public function generate(Request $request, RotationService $service, int $cycle): RedirectResponse
     {
-        $data = $request->validate(['study_id' => 'required|exists:scenario_studies,id']);
-        $study = DB::table('scenario_studies')->find($data['study_id']);
-        abort_unless($study->chosen, 422, 'Primero aprueba una política en escenarios.');
-        $id = $service->generate($cycle, DecisionAnalysis::POLICIES[$study->chosen]);
-        Audit::record('optimizacion.politica', ['propuesta' => $id, 'estudio' => $study->id, 'alternativa' => $study->chosen]);
+        $data = $request->validate([
+            'policy' => 'nullable|in:A1,A2,A3',
+            'study_id' => 'nullable|exists:scenario_studies,id',
+        ]);
+        $policyKey = $data['policy'] ?? 'A3';
+        $studyId = null;
+        if (! empty($data['study_id'])) {
+            $study = DB::table('scenario_studies')->find($data['study_id']);
+            abort_unless($study && $study->chosen, 422, 'Estudio inválido.');
+            $policyKey = $study->chosen;
+            $studyId = $study->id;
+        }
+        $id = $service->generate($cycle, DecisionAnalysis::POLICIES[$policyKey]);
+        Audit::record('optimizacion.politica', ['propuesta' => $id, 'estudio' => $studyId, 'alternativa' => $policyKey]);
 
         return back()->with('status', "Ejecución #$id registrada. Consulta su estado; el cálculo se procesa en la cola.");
     }

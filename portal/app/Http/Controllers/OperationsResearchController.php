@@ -3,25 +3,45 @@
 namespace App\Http\Controllers;
 
 use App\Services\Audit;
-use App\Services\DecisionAnalysis;
 use App\Services\MarkovService;
-use App\Services\OperationsDecisionService;
 use App\Services\QueueingService;
-use App\Services\RotationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OperationsResearchController extends Controller
 {
+    private const MARKOV_SETTINGS_KEY = 'markov_config';
+
     public function __construct(
         private readonly QueueingService $queueing,
         private readonly MarkovService $markov,
-        private readonly OperationsDecisionService $decisions,
     ) {}
+
+    private function loadMarkovConfig(): array
+    {
+        $raw = DB::table('settings')->where('key', self::MARKOV_SETTINGS_KEY)->value('value');
+        $stored = $raw ? json_decode($raw, true) : [];
+
+        return [
+            'matrix' => (is_array($stored['matrix'] ?? null) && count($stored['matrix']) === 3)
+                ? $stored['matrix']
+                : MarkovService::DEFAULT_MATRIX,
+            'umbral_amarillo' => isset($stored['umbral_amarillo'])
+                ? (float) $stored['umbral_amarillo']
+                : MarkovService::DEFAULT_YELLOW_THRESHOLD,
+            'umbral_rojo' => isset($stored['umbral_rojo'])
+                ? (float) $stored['umbral_rojo']
+                : MarkovService::DEFAULT_RED_THRESHOLD,
+            'calibrar_con_historial' => array_key_exists('calibrar_con_historial', $stored)
+                ? (bool) $stored['calibrar_con_historial']
+                : true,
+        ];
+    }
 
     public function buildPayload(?int $hospitalId = null, ?int $cycleId = null): array
     {
@@ -62,33 +82,22 @@ class OperationsResearchController extends Controller
         $places = $placesQuery->get();
 
         $offeredCapacity = (int) $places->sum('capacity');
-        $reserveCapacity = (int) $places->sum('reserve');
-        $usableCapacity = max(0, $offeredCapacity - $reserveCapacity);
-
         $hospitalCapacity = $selectedHospital->id
             ? (int) $places->where('hospital_id', $selectedHospital->id)->sum('capacity')
             : $offeredCapacity;
-
-        $applicationsCount = DB::table('applications')
-            ->when($cycleId, fn ($q) => $q->where('cycle_id', $cycleId))
-            ->count();
 
         $monthlyStates = DB::table('monthly_network_states')
             ->orderBy('period_month')
             ->get();
 
         $colas = $this->queueing->compareHospital($selectedHospital, $enabledInterns, $hospitalCapacity);
-        $markov = $this->markov->analyze($monthlyStates->all());
-        $decisiones = $this->decisions->evaluate(
-            $markov['estacionaria'],
-            $colas,
-            [
-                'plazas_ofertadas' => $offeredCapacity,
-                'cupos_utilizables' => $usableCapacity,
-                'cupos_reserva' => $reserveCapacity,
-                'postulantes' => $applicationsCount,
-                'internos_habilitados' => $enabledInterns,
-            ]
+        $markovConfig = $this->loadMarkovConfig();
+        $markov = $this->markov->analyze(
+            $monthlyStates->all(),
+            $markovConfig['matrix'],
+            $markovConfig['umbral_amarillo'],
+            $markovConfig['umbral_rojo'],
+            $markovConfig['calibrar_con_historial'],
         );
 
         return [
@@ -97,17 +106,19 @@ class OperationsResearchController extends Controller
                 'id' => $h->id,
                 'name' => $h->name,
                 'tutors_count' => (int) ($h->tutors_count ?? 3),
+                'lambda_e1' => (float) ($h->lambda_e1 ?? 8.0),
+                'lambda_e2' => (float) ($h->lambda_e2 ?? 10.0),
+                'lambda_e3' => (float) ($h->lambda_e3 ?? 11.0),
+                'mu_without_interns' => (float) ($h->mu_without_interns ?? 4.0),
+                'mu_with_interns' => (float) ($h->mu_with_interns ?? 5.0),
             ])->values()->all(),
             'resumen_bd' => [
                 'hospitales_activos' => $hospitals->count(),
                 'internos_habilitados' => $enabledInterns,
                 'plazas_ofertadas' => $offeredCapacity,
-                'cupos_reserva' => $reserveCapacity,
-                'postulaciones' => $applicationsCount,
                 'meses_markov' => $monthlyStates->count(),
             ],
             'colas' => $colas,
-            'decisiones' => $decisiones,
             'markov' => $markov,
             'historial_mensual' => $monthlyStates->reverse()->take(12)->values()->map(fn ($row) => [
                 'id' => $row->id,
@@ -125,16 +136,7 @@ class OperationsResearchController extends Controller
         $cycleId = $request->integer('cycle_id') ?: null;
         $io = $this->buildPayload($hospitalId, $cycleId);
 
-        $optimizableCycles = DB::table('cycles')
-            ->whereNull('cycles.deleted_at')
-            ->join('specialties', 'specialties.id', '=', 'cycles.specialty_id')
-            ->whereIn('cycles.status', ['cerrada', 'publicada'])
-            ->where('cycles.starts_on', '>', now()->toDateString())
-            ->select('cycles.*', 'specialties.name as specialty')
-            ->orderBy('cycles.starts_on')
-            ->get();
-
-        return view('operations-research', compact('io', 'optimizableCycles'));
+        return view('operations-research', compact('io'));
     }
 
     public function dashboardApi(Request $request): JsonResponse
@@ -143,6 +145,93 @@ class OperationsResearchController extends Controller
         $cycleId = $request->integer('cycle_id') ?: null;
 
         return response()->json($this->buildPayload($hospitalId, $cycleId));
+    }
+
+    public function updateQueueingParams(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'hospital_id' => ['required', 'integer', Rule::exists('hospitals', 'id')->whereNull('deleted_at')],
+            'tutors_count' => 'required|integer|between:1,100',
+            'lambda_e1' => 'required|numeric|between:0.1,500',
+            'lambda_e2' => 'required|numeric|between:0.1,500',
+            'lambda_e3' => 'required|numeric|between:0.1,500',
+            'mu_without_interns' => 'required|numeric|between:0.1,500',
+            'mu_with_interns' => 'required|numeric|between:0.1,500',
+        ]);
+
+        DB::table('hospitals')
+            ->where('id', $data['hospital_id'])
+            ->update([
+                'tutors_count' => $data['tutors_count'],
+                'lambda_e1' => $data['lambda_e1'],
+                'lambda_e2' => $data['lambda_e2'],
+                'lambda_e3' => $data['lambda_e3'],
+                'mu_without_interns' => $data['mu_without_interns'],
+                'mu_with_interns' => $data['mu_with_interns'],
+                'updated_at' => now(),
+            ]);
+
+        Audit::record('colas.parametros_actualizados', [
+            'hospital_id' => (int) $data['hospital_id'],
+            's' => (int) $data['tutors_count'],
+        ]);
+
+        return redirect()
+            ->to(route('io.dashboard', ['hospital_id' => $data['hospital_id']]).'#io-colas')
+            ->with('status', 'Parámetros de Teoría de Colas (M/M/s) actualizados y recalculados.');
+    }
+
+    public function updateMarkovConfig(Request $request): RedirectResponse
+    {
+        if ($request->boolean('reset')) {
+            DB::table('settings')->where('key', self::MARKOV_SETTINGS_KEY)->delete();
+            Audit::record('markov.config_restablecida', []);
+
+            return back()->with('status', 'Matriz de transición P y umbrales de Markov restablecidos a los valores por defecto.');
+        }
+
+        $data = $request->validate([
+            'p' => 'required|array|size:3',
+            'p.*' => 'required|array|size:3',
+            'p.*.*' => 'required|numeric|between:0.01,0.98',
+            'umbral_amarillo' => 'required|numeric|between:0.01,0.90',
+            'umbral_rojo' => 'required|numeric|between:0.02,0.99|gt:umbral_amarillo',
+            'calibrar_con_historial' => 'boolean',
+        ]);
+
+        $matrix = [];
+        foreach ([0, 1, 2] as $i) {
+            $row = array_map(fn ($v) => round((float) $v, 4), array_values($data['p'][$i]));
+            $sum = array_sum($row);
+            if (abs($sum - 1.0) > 0.015) {
+                $state = MarkovService::STATES[$i];
+                throw ValidationException::withMessages([
+                    "p.$i" => "La fila {$state} de la matriz P debe sumar 1.00 (suma actual: ".number_format($sum, 2).').',
+                ]);
+            }
+            $row[2] = round(1.0 - $row[0] - $row[1], 4);
+            $matrix[] = $row;
+        }
+
+        $payload = [
+            'matrix' => $matrix,
+            'umbral_amarillo' => round((float) $data['umbral_amarillo'], 2),
+            'umbral_rojo' => round((float) $data['umbral_rojo'], 2),
+            'calibrar_con_historial' => $request->boolean('calibrar_con_historial'),
+        ];
+
+        DB::table('settings')->updateOrInsert(
+            ['key' => self::MARKOV_SETTINGS_KEY],
+            ['value' => json_encode($payload), 'updated_at' => now()]
+        );
+
+        Audit::record('markov.config_actualizada', [
+            'calibrar_con_historial' => $payload['calibrar_con_historial'],
+            'umbral_amarillo' => $payload['umbral_amarillo'],
+            'umbral_rojo' => $payload['umbral_rojo'],
+        ]);
+
+        return back()->with('status', 'Parámetros de Cadenas de Markov (matriz P y umbrales) guardados y recalculados.');
     }
 
     public function storeMonthlyState(Request $request): RedirectResponse
@@ -188,44 +277,13 @@ class OperationsResearchController extends Controller
         return back()->with('status', "Cierre mensual {$data['year_month']} ({$data['state']}) registrado. Matriz de Markov y semáforo actualizados.");
     }
 
-    public function applyPolicyA3(Request $request, RotationService $rotationService, DecisionAnalysis $analysis, ?int $cycle = null): RedirectResponse
+    public function deleteMonthlyState(int $id): RedirectResponse
     {
-        $cycleId = $cycle ?? $request->integer('cycle_id');
-        $row = $cycleId ? DB::table('cycles')->whereNull('deleted_at')->find($cycleId) : null;
-        abort_unless($row && in_array($row->status, ['cerrada', 'publicada'], true) && now()->lt($row->starts_on), 409, 'La convocatoria debe estar cerrada o publicada y no haber iniciado.');
+        $row = DB::table('monthly_network_states')->find($id);
+        abort_unless($row, 404);
+        DB::table('monthly_network_states')->where('id', $id)->delete();
+        Audit::record('markov.cierre_eliminado', ['mes' => $row->period_month, 'estado' => $row->state]);
 
-        $matrix = [
-            'A1' => ['E1' => 90, 'E2' => 68, 'E3' => 40],
-            'A2' => ['E1' => 82, 'E2' => 74, 'E3' => 48],
-            'A3' => ['E1' => 90, 'E2' => 86, 'E3' => 68],
-        ];
-        $result = $analysis->calculate($matrix, 0.5, 'benefits');
-        $result['source'] = 'Matriz Maximin (Sprint 3 · Investigación Operativa)';
-
-        $studyId = DB::transaction(function () use ($row, $matrix, $result) {
-            return DB::table('scenario_studies')->insertGetId([
-                'name' => 'Política A3 Maximin · '.$row->name,
-                'alpha' => 0.500,
-                'matrix' => json_encode($matrix),
-                'result' => json_encode($result),
-                'execution_status' => 'completada',
-                'chosen' => 'A3',
-                'justification' => 'Política A3 recomendada por criterio Maximin (peor escenario 68/100) con reserva para Brigadas Rotatorias de Contingencia.',
-                'created_by' => auth()->id(),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        });
-
-        $runId = $rotationService->generate($row->id, DecisionAnalysis::POLICIES['A3']);
-        Audit::record('optimizacion.politica_a3_maximin', [
-            'propuesta' => $runId,
-            'estudio' => $studyId,
-            'convocatoria' => $row->id,
-            'alternativa' => 'A3',
-        ]);
-
-        return redirect()->to(route('rotations').'#propuestas')
-            ->with('status', "Política A3 (Maximin) aplicada. Propuesta #$runId encolada con reserva de Brigadas Rotatorias de Contingencia.");
+        return back()->with('status', "Registro mensual {$row->period_month} eliminado. Cadena de Markov recalculada.");
     }
 }

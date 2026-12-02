@@ -16,27 +16,32 @@ class MarkovService
      * Ergodic baseline transition matrix calibrated for UNIFRANZ La Paz clinical network.
      * Row 0 (E1): P(E3|E1)=0.08 (<0.10 -> Green)
      * Row 1 (E2): P(E3|E2)=0.20 (0.10..0.30 -> Yellow)
-     * Row 2 (E3): P(E3|E3)=0.50 (>=0.30 -> Red)
+     * Row 2 (E3): P(E3|E3)=0.40 (>=0.30 -> Red)
      */
     public const DEFAULT_MATRIX = [
         [0.70, 0.22, 0.08],
-        [0.35, 0.45, 0.20],
-        [0.15, 0.35, 0.50],
+        [0.30, 0.50, 0.20],
+        [0.25, 0.35, 0.40],
     ];
 
-    public const DEFAULT_A3_PAYOFFS = [90.0, 86.0, 68.0];
+    public const DEFAULT_YELLOW_THRESHOLD = 0.10;
 
-    private const MIN_ROW_TRANSITIONS_FOR_EMPIRICAL = 3;
+    public const DEFAULT_RED_THRESHOLD = 0.30;
 
     /**
-     * Analyze ergodic Markov chain from ordered monthly state records.
+     * Analyze ergodic Markov chain from ordered monthly state records and configurable parameters.
      *
-     * @param  array<int, object|array>  $records  Ordered ascending by year_month
-     * @param  array<int, float>|null  $a3Payoffs  [E1, E2, E3] payoffs for Policy A3
+     * @param  array<int, object|array>  $records  Ordered ascending by period_month
+     * @param  array<int, array<int, float>>|null  $baseMatrix  Custom 3x3 transition matrix
      */
-    public function analyze(array $records, ?array $a3Payoffs = null): array
-    {
-        $payoffs = $a3Payoffs ?? self::DEFAULT_A3_PAYOFFS;
+    public function analyze(
+        array $records,
+        ?array $baseMatrix = null,
+        float $yellowThreshold = self::DEFAULT_YELLOW_THRESHOLD,
+        float $redThreshold = self::DEFAULT_RED_THRESHOLD,
+        bool $calibrateWithHistory = true,
+    ): array {
+        $base = $baseMatrix ?? self::DEFAULT_MATRIX;
         $index = ['E1' => 0, 'E2' => 1, 'E3' => 2];
 
         $counts = [
@@ -64,18 +69,20 @@ class MarkovService
             $totalTransitions++;
         }
 
-        $matrix = self::DEFAULT_MATRIX;
+        $matrix = $base;
         $calibratedRows = 0;
-        $priorWeight = 3.0;
-        for ($i = 0; $i < 3; $i++) {
-            $rowSum = array_sum($counts[$i]);
-            if ($rowSum > 0) {
-                $denom = $rowSum + $priorWeight;
-                for ($j = 0; $j < 3; $j++) {
-                    $matrix[$i][$j] = round(($counts[$i][$j] + ($priorWeight * self::DEFAULT_MATRIX[$i][$j])) / $denom, 4);
+        if ($calibrateWithHistory) {
+            $priorWeight = 3.0;
+            for ($i = 0; $i < 3; $i++) {
+                $rowSum = array_sum($counts[$i]);
+                if ($rowSum > 0) {
+                    $denom = $rowSum + $priorWeight;
+                    for ($j = 0; $j < 3; $j++) {
+                        $matrix[$i][$j] = round(($counts[$i][$j] + ($priorWeight * $base[$i][$j])) / $denom, 4);
+                    }
+                    $matrix[$i][2] = round(1.0 - $matrix[$i][0] - $matrix[$i][1], 4);
+                    $calibratedRows++;
                 }
-                $matrix[$i][2] = round(1.0 - $matrix[$i][0] - $matrix[$i][1], 4);
-                $calibratedRows++;
             }
         }
 
@@ -87,7 +94,6 @@ class MarkovService
         $forecast = [];
         for ($step = 1; $step <= 6; $step++) {
             $v = $this->multiplyVectorMatrix($v, $matrix);
-            $veA3 = $v[0] * $payoffs[0] + $v[1] * $payoffs[1] + $v[2] * $payoffs[2];
             $forecast[] = [
                 'mes' => $step,
                 'p_e1' => round($v[0], 4),
@@ -96,14 +102,14 @@ class MarkovService
                 'p_e1_pct' => round($v[0] * 100, 1),
                 'p_e2_pct' => round($v[1] * 100, 1),
                 'p_e3_pct' => round($v[2] * 100, 1),
-                've_a3' => round($veA3, 2),
+                'riesgo_e2_e3_pct' => round(($v[1] + $v[2]) * 100, 1),
             ];
         }
 
         $pi = $this->stationaryDistribution($matrix);
         $mfpt = $this->meanFirstPassageToE3($matrix);
         $nextProbE3 = $forecast[0]['p_e3'];
-        $semaforo = $this->classifyTrafficLight($nextProbE3);
+        $semaforo = $this->classifyTrafficLight($nextProbE3, $yellowThreshold, $redThreshold);
 
         return [
             'estado_actual' => $currentState,
@@ -111,10 +117,16 @@ class MarkovService
             'ultimo_mes' => $currentMonth,
             'meses_registrados' => count($normalized),
             'transiciones_observadas' => $totalTransitions,
-            'fuente_matriz' => $calibratedRows > 0 ? 'calibrada_bd' : 'matriz_base',
+            'fuente_matriz' => $calibratedRows > 0 ? 'calibrada_bd' : 'matriz_manual',
+            'calibrar_con_historial' => $calibrateWithHistory,
             'filas_calibradas' => $calibratedRows,
+            'matriz_base' => $base,
             'matriz_p' => $matrix,
             'conteos_nij' => $counts,
+            'umbrales' => [
+                'amarillo' => round($yellowThreshold, 2),
+                'rojo' => round($redThreshold, 2),
+            ],
             'semaforo' => $semaforo,
             'prediccion_6_meses' => $forecast,
             'estacionaria' => [
@@ -132,28 +144,34 @@ class MarkovService
         ];
     }
 
-    public function classifyTrafficLight(float $probE3): array
-    {
-        if ($probE3 < 0.10) {
+    public function classifyTrafficLight(
+        float $probE3,
+        float $yellowThreshold = self::DEFAULT_YELLOW_THRESHOLD,
+        float $redThreshold = self::DEFAULT_RED_THRESHOLD,
+    ): array {
+        $yellowPct = round($yellowThreshold * 100, 1);
+        $redPct = round($redThreshold * 100, 1);
+
+        if ($probE3 < $yellowThreshold) {
             return [
                 'nivel' => 'verde',
                 'css_class' => 'semaforo-verde',
                 'prob_e3' => round($probE3, 4),
                 'prob_e3_pct' => round($probE3 * 100, 1),
-                'titulo' => 'Verde · Operación normal bajo política A3',
-                'accion' => 'La probabilidad de contingencia es menor al 10 %. Mantener la distribución estándar y el monitoreo mensual.',
+                'titulo' => 'Verde · Operación normal',
+                'accion' => "La probabilidad de contingencia es menor al {$yellowPct} %. Mantener la operación estándar y el monitoreo mensual.",
                 'emergencia_habilitada' => false,
             ];
         }
 
-        if ($probE3 < 0.30) {
+        if ($probE3 < $redThreshold) {
             return [
                 'nivel' => 'amarillo',
                 'css_class' => 'semaforo-amarillo',
                 'prob_e3' => round($probE3, 4),
                 'prob_e3_pct' => round($probE3 * 100, 1),
                 'titulo' => 'Amarillo · Pre-activación de brigadas rotatorias',
-                'accion' => 'La probabilidad de contingencia se ubica entre 10 % y 29.9 %. Preparar brigadas rotatorias de refuerzo y revisar reservas de cupo.',
+                'accion' => "La probabilidad de contingencia se ubica entre {$yellowPct} % y {$redPct} %. Preparar brigadas rotatorias de refuerzo y revisar reservas de cupo.",
                 'emergencia_habilitada' => false,
             ];
         }
@@ -164,7 +182,7 @@ class MarkovService
             'prob_e3' => round($probE3, 4),
             'prob_e3_pct' => round($probE3 * 100, 1),
             'titulo' => 'Rojo · Alerta crítica de contingencia',
-            'accion' => 'La probabilidad de contingencia alcanza o supera el 30 %. Habilitar reasignación automática de emergencia y brigadas.',
+            'accion' => "La probabilidad de contingencia alcanza o supera el {$redPct} %. Habilitar reasignación de emergencia y brigadas.",
             'emergencia_habilitada' => true,
         ];
     }
@@ -184,10 +202,6 @@ class MarkovService
      */
     public function stationaryDistribution(array $p): array
     {
-        // Solve 3x3 linear system:
-        // (p00 - 1)pi0 + p10*pi1 + p20*pi2 = 0
-        // p01*pi0 + (p11 - 1)pi1 + p21*pi2 = 0
-        // pi0 + pi1 + pi2 = 1
         $a = [
             [$p[0][0] - 1.0, $p[1][0], $p[2][0], 0.0],
             [$p[0][1], $p[1][1] - 1.0, $p[2][1], 0.0],

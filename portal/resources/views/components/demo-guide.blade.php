@@ -17,9 +17,9 @@
             <p>Para autorizar nuevas cuentas, abre <a href="{{ route('management', 'habilitaciones') }}">Habilitar cuentas</a>. Los internos requieren completar su ficha académica; tutores y coordinadores requieren Autorizar ingreso al portal.</p>
             <ol class="demo-steps">
                 <li>En <a href="{{ route('rotations') }}">Postulación y rotes</a>, busca «Convocatoria · Medicina Interna». Diego y Valeria ya postularon; Ana puede hacerlo durante la presentación.</li>
-                <li>Cierra las postulaciones. En <a href="{{ route('scenarios') }}">Escenarios y decisiones</a>, selecciona esa convocatoria y pulsa «Simular nueve combinaciones».</li>
-                <li>Espera el resultado. Revisa cobertura, preferencias y sensibilidad. Elige A1 y justifica: «Priorizamos las preferencias y el mérito en esta convocatoria».</li>
-                <li>Vuelve a rotes, selecciona el estudio aprobado y calcula. Abre el detalle; pasa a revisión, aprueba y publica.</li>
+                <li>Cierra las postulaciones y revisa <a href="{{ route('io.dashboard') }}">Panel IO</a> para ajustar parámetros de Teoría de Colas (M/M/s) y Cadenas de Markov.</li>
+                <li>Vuelve a <a href="{{ route('rotations') }}">Postulación y rotes</a>, elige el criterio de asignación y calcula la propuesta.</li>
+                <li>Abre el detalle; pasa a revisión, aprueba y publica.</li>
                 <li>En <a href="{{ route('reports') }}">Documentos y reportes</a>, genera el acta de Medicina Interna y descarga el PDF.</li>
             </ol>
             <p class="help">El seguimiento de Camila ya está preparado para el tutor. La convocatoria de Medicina Interna queda para el cálculo en vivo.</p>

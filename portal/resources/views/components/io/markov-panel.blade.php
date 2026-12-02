@@ -4,14 +4,16 @@
     $sem = $markov['semaforo'];
     $est = $markov['estacionaria'];
     $mfpt = $markov['tiempo_primer_paso'];
-    $sourceLabel = $markov['transiciones_observadas'] > 0
-        ? 'Calibrada con '.$markov['transiciones_observadas'].' transiciones históricas observadas + matriz base del informe'
-        : 'Matriz base del informe (sin cierres históricos registrados)';
+    $baseP = $markov['matriz_base'];
+    $umbrales = $markov['umbrales'];
+    $sourceLabel = $markov['calibrar_con_historial'] && $markov['transiciones_observadas'] > 0
+        ? 'Calibrada con '.$markov['transiciones_observadas'].' transiciones históricas + matriz base'
+        : 'Usando matriz de transición P configurada manualmente';
 @endphp
 <section class="card io-section" id="io-markov" data-io-module="markov" data-io-api="{{ route('io.dashboard.api') }}">
     <div class="card-head">
         <div>
-            <p class="eyebrow">Sprint 4 · Cadenas de Markov Ergódicas</p>
+            <p class="eyebrow">Cadenas de Markov Ergódicas</p>
             <h2>Semáforo Predictivo de Contingencias y Proyección a 6 Meses</h2>
         </div>
         <span class="badge neutral io-source-pill" data-io="markov-source">{{ $sourceLabel }}</span>
@@ -62,7 +64,7 @@
                             <th>P(E1) Normal</th>
                             <th>P(E2) Sobredemanda</th>
                             <th>P(E3) Contingencia</th>
-                            <th>VE(A3)</th>
+                            <th>Presión (E2+E3)</th>
                         </tr>
                     </thead>
                     <tbody data-io="markov-forecast-tbody">
@@ -72,7 +74,7 @@
                                 <td>{{ number_format($step['p_e1_pct'], 1) }}%</td>
                                 <td>{{ number_format($step['p_e2_pct'], 1) }}%</td>
                                 <td><strong>{{ number_format($step['p_e3_pct'], 1) }}%</strong></td>
-                                <td>{{ number_format($step['ve_a3'], 2) }}</td>
+                                <td>{{ number_format($step['riesgo_e2_e3_pct'], 1) }}%</td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -91,7 +93,7 @@
                             <span class="seg-e2" style="width:{{ $step['p_e2_pct'] }}%"></span>
                             <span class="seg-e3" style="width:{{ $step['p_e3_pct'] }}%"></span>
                         </div>
-                        <span class="markov-bar-val">VE {{ number_format($step['ve_a3'], 1) }}</span>
+                        <span class="markov-bar-val">{{ number_format($step['p_e3_pct'], 1) }}% E3</span>
                     </div>
                 @endforeach
             </div>
@@ -104,7 +106,56 @@
     </div>
 
     <details open>
-        <summary>Registrar cierre mensual de estado observado (alimenta PostgreSQL y recalibra P)</summary>
+        <summary>Editar matriz de transición P y umbrales del semáforo</summary>
+        <form method="post" action="{{ route('io.markov.config') }}">
+            @csrf
+            <p class="help">Cada fila de la matriz de transición P debe sumar exactamente <strong>1.00</strong> (valores entre 0.01 y 0.98).</p>
+            <div class="table-wrap">
+                <table class="io-table">
+                    <thead>
+                        <tr>
+                            <th>Estado actual \ Siguiente</th>
+                            <th>E1 · Normal</th>
+                            <th>E2 · Sobredemanda</th>
+                            <th>E3 · Contingencia</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach(['E1 · Normal', 'E2 · Sobredemanda', 'E3 · Contingencia'] as $i => $rowLabel)
+                            <tr>
+                                <td><strong>{{ $rowLabel }}</strong></td>
+                                @foreach([0, 1, 2] as $j)
+                                    <td>
+                                        <input type="number" name="p[{{ $i }}][{{ $j }}]" min="0.01" max="0.98" step="0.01" value="{{ old("p.$i.$j", number_format($baseP[$i][$j], 2, '.', '')) }}" required>
+                                    </td>
+                                @endforeach
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            <div class="form-grid" style="margin-top:16px">
+                <label>Umbral Semáforo Amarillo (P(E3) ≥)
+                    <input type="number" name="umbral_amarillo" min="0.01" max="0.90" step="0.01" value="{{ old('umbral_amarillo', number_format($umbrales['amarillo'], 2, '.', '')) }}" required>
+                </label>
+                <label>Umbral Semáforo Rojo (P(E3) ≥)
+                    <input type="number" name="umbral_rojo" min="0.02" max="0.99" step="0.01" value="{{ old('umbral_rojo', number_format($umbrales['rojo'], 2, '.', '')) }}" required>
+                </label>
+                <label class="check full">
+                    <input type="hidden" name="calibrar_con_historial" value="0">
+                    <input type="checkbox" name="calibrar_con_historial" value="1" @checked(old('calibrar_con_historial', $markov['calibrar_con_historial']))>
+                    Combinar esta matriz base con las transiciones históricas registradas mes a mes (desmarca para usar únicamente tus valores manuales de P)
+                </label>
+            </div>
+            <div class="form-actions">
+                <button type="submit">Guardar matriz P y recalcular</button>
+                <button type="submit" name="reset" value="1" class="button secondary" formnovalidate>Restablecer valores por defecto</button>
+            </div>
+        </form>
+    </details>
+
+    <details>
+        <summary>Registrar cierre mensual de estado observado (alimenta PostgreSQL y define el estado actual)</summary>
         <form method="post" action="{{ route('io.monthly-state.store') }}">
             @csrf
             <div class="form-grid">
@@ -129,11 +180,11 @@
     </details>
 
     <details>
-        <summary>Matriz de transición P y historial mensual acumulado ({{ $markov['transiciones_observadas'] }} transiciones)</summary>
+        <summary>Matriz de transición P efectiva e historial mensual acumulado ({{ $markov['transiciones_observadas'] }} transiciones)</summary>
         <div class="grid-two">
             <div class="table-wrap">
                 <table class="io-table">
-                    <thead><tr><th>Matriz P (de \ a)</th><th>E1</th><th>E2</th><th>E3</th></tr></thead>
+                    <thead><tr><th>Matriz P efectiva (de \ a)</th><th>E1</th><th>E2</th><th>E3</th></tr></thead>
                     <tbody>
                         @foreach(['E1', 'E2', 'E3'] as $i => $rowState)
                             <tr>
@@ -148,16 +199,22 @@
             </div>
             <div class="table-wrap">
                 <table class="io-table">
-                    <thead><tr><th>Mes</th><th>Estado</th><th>Observaciones</th></tr></thead>
+                    <thead><tr><th>Mes</th><th>Estado</th><th>Observaciones</th><th>Acción</th></tr></thead>
                     <tbody>
                         @forelse($io['historial_mensual'] as $item)
                             <tr>
                                 <td>{{ $item['year_month'] }}</td>
                                 <td><span class="badge">{{ $item['state'] }} · {{ $item['label'] }}</span></td>
                                 <td class="wrap">{{ $item['notes'] ?? '—' }}</td>
+                                <td>
+                                    <form method="post" action="{{ route('io.monthly-state.destroy', $item['id']) }}" data-confirm="¿Eliminar el registro mensual {{ $item['year_month'] }}?">
+                                        @csrf @method('DELETE')
+                                        <button type="submit" class="button small secondary">Eliminar</button>
+                                    </form>
+                                </td>
                             </tr>
                         @empty
-                            <tr><td colspan="3" class="empty">Sin cierres mensuales registrados todavía.</td></tr>
+                            <tr><td colspan="4" class="empty">Sin cierres mensuales registrados todavía.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

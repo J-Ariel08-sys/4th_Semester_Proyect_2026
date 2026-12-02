@@ -25,7 +25,7 @@ class PortalController extends Controller
         $actions = match (auth()->user()->role) {
             'coordinador' => [
                 ['Postulación y rotes', 'rotations', 'Revisar y publicar asignaciones.'],
-                ['Escenarios', 'scenarios', 'Comparar políticas de asignación.'],
+                ['Panel IO', 'io.dashboard', 'Teoría de Colas (M/M/s) y Cadenas de Markov.'],
                 ['Seguimiento clínico', 'clinical', 'Revisar evaluaciones e incidencias.'],
             ],
             'tutor' => [

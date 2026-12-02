@@ -1,12 +1,14 @@
 @props(['io'])
 @php
     $colas = $io['colas'];
+    $e1 = $colas['escenarios']['E1'];
+    $e2 = $colas['escenarios']['E2'];
     $e3 = $colas['escenarios']['E3'];
 @endphp
 <section class="card io-section" id="io-colas" data-io-module="colas" data-io-api="{{ route('io.dashboard.api') }}">
     <div class="card-head">
         <div>
-            <p class="eyebrow">Sprint 2 · Teoría de Colas (M/M/s)</p>
+            <p class="eyebrow">Teoría de Colas (M/M/s · Erlang-C)</p>
             <h2>Capacidad y Descongestión Hospitalaria</h2>
         </div>
         @if(!empty($io['hospitales_disponibles']))
@@ -87,4 +89,37 @@
             </tbody>
         </table>
     </div>
+
+    @if($colas['hospital_id'])
+        <details open>
+            <summary>Editar parámetros de Teoría de Colas (M/M/s) para <span data-io="colas-hospital">{{ $colas['hospital'] }}</span></summary>
+            <form method="post" action="{{ route('io.queueing.save') }}">
+                @csrf
+                <input type="hidden" name="hospital_id" value="{{ $colas['hospital_id'] }}" data-io-input="hospital_id">
+                <div class="form-grid">
+                    <label>Tutores por servicio (s)
+                        <input type="number" name="tutors_count" min="1" max="100" step="1" value="{{ old('tutors_count', $colas['s_tutores']) }}" data-io-input="tutors_count" required>
+                    </label>
+                    <label>Tasa de atención sin internos μ₀ (pac/h)
+                        <input type="number" name="mu_without_interns" min="0.1" max="500" step="0.01" value="{{ old('mu_without_interns', $colas['mu_sin_internos']) }}" data-io-input="mu_without_interns" required>
+                    </label>
+                    <label>Tasa de atención con internos μ₁ (pac/h)
+                        <input type="number" name="mu_with_interns" min="0.1" max="500" step="0.01" value="{{ old('mu_with_interns', $colas['mu_con_internos']) }}" data-io-input="mu_with_interns" required>
+                    </label>
+                    <label>Llegadas E1 Normal λ₁ (pac/h)
+                        <input type="number" name="lambda_e1" min="0.1" max="500" step="0.01" value="{{ old('lambda_e1', $e1['lambda']) }}" data-io-input="lambda_e1" required>
+                    </label>
+                    <label>Llegadas E2 Sobredemanda λ₂ (pac/h)
+                        <input type="number" name="lambda_e2" min="0.1" max="500" step="0.01" value="{{ old('lambda_e2', $e2['lambda']) }}" data-io-input="lambda_e2" required>
+                    </label>
+                    <label>Llegadas E3 Contingencia λ₃ (pac/h)
+                        <input type="number" name="lambda_e3" min="0.1" max="500" step="0.01" value="{{ old('lambda_e3', $e3['lambda']) }}" data-io-input="lambda_e3" required>
+                    </label>
+                </div>
+                <div class="form-actions">
+                    <button type="submit">Guardar parámetros M/M/s y recalcular</button>
+                </div>
+            </form>
+        </details>
+    @endif
 </section>

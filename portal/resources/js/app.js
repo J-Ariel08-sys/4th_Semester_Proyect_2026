@@ -103,6 +103,14 @@ if (topbar && 'ResizeObserver' in window) {
     setText('colas-s', colas.s_tutores);
     setText('colas-hospital', colas.hospital);
     setText('colas-internos', colas.internos_habilitados);
+    const setInput = (key, val) => document.querySelectorAll(`[data-io-input="${key}"]`).forEach(el => { if (val !== null && val !== undefined) el.value = val; });
+    setInput('hospital_id', colas.hospital_id);
+    setInput('tutors_count', colas.s_tutores);
+    setInput('mu_without_interns', colas.mu_sin_interns);
+    setInput('mu_with_interns', colas.mu_con_interns);
+    if (colas.escenarios?.E1) setInput('lambda_e1', colas.escenarios.E1.lambda);
+    if (colas.escenarios?.E2) setInput('lambda_e2', colas.escenarios.E2.lambda);
+    if (colas.escenarios?.E3) setInput('lambda_e3', colas.escenarios.E3.lambda);
     if (e3) {
       setText('colas-e3-wq-sin', e3.sin_internos.wq_minutes !== null ? `${fmt(e3.sin_internos.wq_minutes)} min` : 'Saturado (ρ≥100%)');
       setText('colas-e3-rho-sin', `${fmt(e3.sin_internos.rho_pct, 1)}%`);
@@ -152,7 +160,7 @@ if (topbar && 'ResizeObserver' in window) {
         <td>${fmt(step.p_e1_pct, 1)}%</td>
         <td>${fmt(step.p_e2_pct, 1)}%</td>
         <td><strong>${fmt(step.p_e3_pct, 1)}%</strong></td>
-        <td>${fmt(step.ve_a3)}</td>
+        <td>${fmt(step.riesgo_e2_e3_pct, 1)}%</td>
       </tr>`).join('');
     }
     const chart = document.querySelector('[data-io="markov-chart"]');
@@ -164,7 +172,7 @@ if (topbar && 'ResizeObserver' in window) {
           <span class="seg-e2" style="width:${step.p_e2_pct}%"></span>
           <span class="seg-e3" style="width:${step.p_e3_pct}%"></span>
         </div>
-        <span class="markov-bar-val">VE ${fmt(step.ve_a3, 1)}</span>
+        <span class="markov-bar-val">${fmt(step.p_e3_pct, 1)}% E3</span>
       </div>`).join('');
     }
   }

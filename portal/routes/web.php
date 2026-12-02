@@ -80,15 +80,7 @@ Route::middleware(['auth', 'role:administrador,coordinador,tutor,interno'])->gro
         Route::post('/propuestas/{run}/publicar', [RotationController::class, 'publish'])->name('rotations.publish');
         Route::post('/incidencias/{incident}/resolver', [ClinicalController::class, 'resolve'])->name('incidents.resolve');
         Route::post('/asignaciones/{assignment}/reasignar', [ClinicalController::class, 'reassign'])->name('assignments.reassign');
-        Route::get('/escenarios/{study}/estado', [ScenarioController::class, 'status'])->middleware('role:coordinador')->name('scenarios.status');
         Route::get('/guardias/lotes/{batch}/estado', [ShiftController::class, 'status'])->middleware('role:coordinador')->name('shifts.status');
-        Route::get('/escenarios', [ScenarioController::class, 'index'])->name('scenarios');
-        Route::post('/escenarios/simular', [ScenarioController::class, 'simulate'])->middleware('throttle:3,1,scenario-simulate:')->name('scenarios.simulate');
-        Route::get('/escenarios/plantilla', [ScenarioController::class, 'template'])->name('scenarios.template');
-        Route::post('/escenarios/importar', [ScenarioController::class, 'import'])->name('scenarios.import');
-        Route::get('/escenarios/{study}/exportar/{format}', [ScenarioController::class, 'export'])->where('format', 'xlsx|pdf')->name('scenarios.export');
-        Route::post('/escenarios', [ScenarioController::class, 'store'])->name('scenarios.store');
-        Route::post('/escenarios/{study}/elegir', [ScenarioController::class, 'choose'])->name('scenarios.choose');
         Route::post('/guardias/generar', [ShiftController::class, 'generate'])->name('shifts.generate');
         Route::post('/guardias/lotes/{batch}/aprobar', [ShiftController::class, 'approve'])->name('shifts.approve');
         Route::post('/reportes/{cycle}/generar', [ReportController::class, 'create'])->name('reports.create');
@@ -96,8 +88,9 @@ Route::middleware(['auth', 'role:administrador,coordinador,tutor,interno'])->gro
         Route::get('/panel-io', [OperationsResearchController::class, 'index'])->name('io.dashboard');
         Route::redirect('/investigacion-operativa', '/panel-io');
         Route::get('/api/dashboard-io', [OperationsResearchController::class, 'dashboardApi'])->name('io.dashboard.api');
+        Route::post('/panel-io/colas', [OperationsResearchController::class, 'updateQueueingParams'])->name('io.queueing.save');
+        Route::post('/panel-io/markov-config', [OperationsResearchController::class, 'updateMarkovConfig'])->name('io.markov.config');
         Route::post('/seguimiento/estado-mensual', [OperationsResearchController::class, 'storeMonthlyState'])->name('io.monthly-state.store');
-        Route::post('/rotes/{cycle}/aplicar-a3', [OperationsResearchController::class, 'applyPolicyA3'])->name('io.apply-a3');
-        Route::post('/panel-io/aplicar-a3', [OperationsResearchController::class, 'applyPolicyA3'])->name('io.apply-a3.select');
+        Route::delete('/seguimiento/estado-mensual/{id}', [OperationsResearchController::class, 'deleteMonthlyState'])->name('io.monthly-state.destroy');
     });
 });

@@ -9,7 +9,6 @@ $navigation = [
     'coordinador' => [
         'Registro' => [['Habilitar cuentas', 'management', 'habilitaciones'], ['Internos', 'management', 'internos'], ['Cohortes', 'management', 'cohortes'], ['Requisitos', 'management', 'requisitos'], ['Hospitales', 'management', 'hospitales'], ['Especialidades', 'management', 'especialidades'], ['Cupos', 'management', 'plazas'], ['Convocatorias', 'management', 'convocatorias']],
         'Rotes' => [['Rotes', 'rotations']],
-        'Escenarios' => [['Escenarios', 'scenarios']],
         'Panel IO' => [['Panel IO', 'io.dashboard']],
         'Guardias y tutores' => [['Calendario de guardias', 'shifts'], ['Tutores', 'management', 'tutores']],
         'Seguimiento' => [['Seguimiento', 'clinical']],
