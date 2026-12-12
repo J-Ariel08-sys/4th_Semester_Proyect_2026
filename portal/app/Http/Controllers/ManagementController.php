@@ -8,6 +8,7 @@ use App\Services\EmailPolicy;
 use App\Services\OtpService;
 use App\Services\RecordDeletion;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -54,13 +55,35 @@ class ManagementController extends Controller
             ->when($resource === 'habilitaciones', fn ($query) => $query->where('role', '!=', 'administrador')->orderByRaw('access_approved_at IS NOT NULL'))
             ->when(in_array($resource, ['internos', 'tutores'], true), fn ($query) => $query->where('role', $resource === 'internos' ? 'interno' : 'tutor'));
 
+        $filterOptions = match ($resource) {
+            'internos' => ['todos' => 'Todos los campos', 'name' => 'Nombre', 'matricula' => 'Matrícula', 'email' => 'Correo'],
+            'tutores' => ['todos' => 'Todos los campos', 'name' => 'Nombre', 'email' => 'Correo'],
+            'usuarios', 'habilitaciones' => ['todos' => 'Todos los campos', 'name' => 'Nombre', 'email' => 'Correo', 'matricula' => 'Matrícula', 'role' => 'Rol'],
+            default => [],
+        };
+        $rawFilter = request()->query('filtro', 'todos');
+        $filter = is_string($rawFilter) && array_key_exists($rawFilter, $filterOptions) ? $rawFilter : 'todos';
+
         $term = request()->query('buscar');
         $search = $definition['table'] === 'users' && is_string($term) ? mb_substr(trim($term), 0, 120) : '';
         if ($search !== '') {
             $pattern = '%'.addcslashes($search, '%_\\').'%';
-            $rows->where(fn ($query) => $query->whereLike('name', $pattern)->orWhereLike('email', $pattern)->orWhereLike('matricula', $pattern));
+            if ($filter === 'todos') {
+                $rows->where(function ($query) use ($pattern, $filterOptions) {
+                    $query->whereLike('name', $pattern)->orWhereLike('email', $pattern)->orWhereLike('matricula', $pattern);
+                    if (array_key_exists('role', $filterOptions)) {
+                        $query->orWhereLike('role', $pattern);
+                    }
+                });
+            } else {
+                $rows->whereLike($filter, $pattern);
+            }
         }
-        $rows = $rows->orderByDesc('id')->paginate(20)->appends($search !== '' ? ['buscar' => $search] : []);
+        $queryParams = array_filter([
+            'buscar' => $search !== '' ? $search : null,
+            'filtro' => ($search !== '' && $filter !== 'todos') ? $filter : null,
+        ], fn ($v) => $v !== null);
+        $rows = $rows->orderByDesc('id')->paginate(20)->appends($queryParams);
         $edit = $id ? DB::table($definition['table'])->whereNull('deleted_at')->find($id) : null;
         if ($id) {
             abort_unless($edit, 404);
@@ -89,10 +112,10 @@ class ManagementController extends Controller
             ? app(OperationsResearchController::class)->buildPayload($id ?: (request()->integer('hospital_id') ?: null))
             : null;
 
-        return view('management', compact('definition', 'resource', 'rows', 'edit', 'choices', 'search', 'io'));
+        return view('management', compact('definition', 'resource', 'rows', 'edit', 'choices', 'search', 'filter', 'filterOptions', 'io'));
     }
 
-    public function save(Request $request, string $resource, ?int $id = null): RedirectResponse
+    public function save(Request $request, string $resource, ?int $id = null): RedirectResponse|JsonResponse
     {
         $definition = $this->definition($resource);
         if ($resource === 'internos') {
@@ -109,21 +132,24 @@ class ManagementController extends Controller
             }
         }
         $rules = match ($resource) {
-            'usuarios' => ['name' => 'required|string|max:150', 'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($id)], 'role' => ['required', Rule::in(['administrador', 'coordinador', 'tutor', 'interno'])], 'active' => 'boolean', 'password' => ['nullable', 'confirmed', 'max:255', Password::min(12)->letters()->numbers()], 'eligible' => 'prohibited', 'access_approved_at' => 'prohibited', 'academic_average' => 'prohibited', 'merit' => 'prohibited'],
+            'usuarios' => ['name' => ['required', 'string', 'max:150', 'regex:/^[\pL\s]+$/u'], 'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($id)], 'role' => ['required', Rule::in(['administrador', 'coordinador', 'tutor', 'interno'])], 'active' => 'boolean', 'password' => ['nullable', 'confirmed', 'max:255', Password::min(12)->letters()->numbers()], 'eligible' => 'prohibited', 'access_approved_at' => 'prohibited', 'academic_average' => 'prohibited', 'merit' => 'prohibited'],
             'habilitaciones' => ['phone' => 'nullable|string|max:40', 'access_enabled' => 'required|boolean', 'password' => 'prohibited', 'role' => 'prohibited', 'active' => 'prohibited', 'email' => 'prohibited'],
             'internos' => ['cohort_id' => ['nullable', Rule::exists('cohorts', 'id')->whereNull('deleted_at')->where('active', true)], 'phone' => 'nullable|string|max:40', 'matricula' => ['required', 'string', 'max:50', Rule::unique('users')->ignore($id)], 'academic_average' => 'required|numeric|between:0,100', 'merit' => 'required|integer|between:0,100', 'eligible' => 'required|boolean', 'role' => 'prohibited', 'active' => 'prohibited', 'password' => 'prohibited', 'email' => 'prohibited'],
             'tutores' => ['supervision_limit' => 'required|integer|between:1,500'],
-            'cohortes' => ['name' => ['required', 'string', 'max:150', Rule::unique('cohorts')->ignore($id)], 'entry_year' => 'required|integer|between:2000,2100', 'active' => 'boolean'],
+            'cohortes' => ['name' => ['required', 'string', 'max:150', Rule::unique('cohorts')->ignore($id)], 'entry_year' => ['required', 'integer', 'min:'.now()->year, 'max:2100'], 'active' => 'boolean'],
             'requisitos' => ['cohort_id' => ['required', Rule::exists('cohorts', 'id')->whereNull('deleted_at')], 'specialty_id' => ['required', Rule::exists('specialties', 'id')->whereNull('deleted_at')], 'min_days' => 'required|integer|between:1,730', 'required_blocks' => 'required|integer|between:1,20'],
             'hospitales' => ['name' => ['required', 'string', 'max:150', Rule::unique('hospitals')->ignore($id)], 'agreement_until' => ['required', 'date', 'after_or_equal:today'], 'tutors_count' => 'sometimes|integer|between:1,100', 'lambda_e1' => 'sometimes|numeric|between:0.1,500', 'lambda_e2' => 'sometimes|numeric|between:0.1,500', 'lambda_e3' => 'sometimes|numeric|between:0.1,500', 'mu_without_interns' => 'sometimes|numeric|between:0.1,500', 'mu_with_interns' => 'sometimes|numeric|between:0.1,500', 'active' => 'boolean'],
-            'especialidades' => ['name' => ['required', 'string', 'max:150', Rule::unique('specialties')->ignore($id)]],
+            'especialidades' => ['name' => ['required', 'string', 'max:150', 'regex:/^[\pL\s]+$/u', Rule::unique('specialties')->ignore($id)]],
             'convocatorias' => ['cohort_id' => ['nullable', Rule::exists('cohorts', 'id')->whereNull('deleted_at')], 'name' => 'required|string|max:150', 'specialty_id' => ['required', Rule::exists('specialties', 'id')->whereNull('deleted_at')], 'starts_on' => ['required', 'date', 'after_or_equal:today'], 'ends_on' => 'required|date|after_or_equal:starts_on', 'opens_at' => ['required', 'date', 'after_or_equal:today'], 'closes_at' => 'required|date|after:opens_at|before:starts_on'],
             'plazas' => ['cycle_id' => ['required', Rule::exists('cycles', 'id')->whereNull('deleted_at')], 'hospital_id' => ['required', Rule::exists('hospitals', 'id')->whereNull('deleted_at')], 'tutor_id' => ['required', Rule::exists('users', 'id')->whereNull('deleted_at')], 'capacity' => 'required|integer|between:0,500', 'reserve' => 'required|integer|min:0|lte:capacity'],
         };
         if ($resource === 'usuarios') {
             $request->merge(['email' => strtolower(trim((string) $request->input('email')))]);
         }
-        $data = $request->validate($rules);
+        $data = $request->validate($rules, [
+            'name.regex' => 'Este campo solo admite letras y espacios (sin números ni símbolos).',
+            'entry_year.min' => 'El año de ingreso debe ser el año actual ('.now()->year.') o posterior.',
+        ]);
         foreach (['active', 'eligible', 'access_enabled'] as $field) {
             if (isset($rules[$field]) && is_string($rules[$field]) && str_contains($rules[$field], 'boolean')) {
                 $data[$field] = $request->boolean($field);
@@ -232,16 +258,40 @@ class ManagementController extends Controller
             Audit::record('gestion.guardada', ['recurso' => $resource, 'id' => $id]);
         });
 
-        return redirect()->route('management', $resource)->with('status', 'Registro guardado.'.($resource === 'usuarios' ? ' Las cuentas nuevas, salvo administradores, necesitan la habilitación de Coordinación para ingresar.' : ''));
+        $message = 'Registro guardado.'.($resource === 'usuarios' ? ' Las cuentas nuevas, salvo administradores, necesitan la habilitación de Coordinación para ingresar.' : '');
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'resource' => $resource,
+                'id' => $id,
+                'message' => $message,
+                'redirect' => route('management', $resource),
+            ]);
+        }
+
+        return redirect()->route('management', $resource)->with('status', $message);
     }
 
-    public function destroy(Request $request, RecordDeletion $deletion, string $resource, int $id): RedirectResponse
+    public function destroy(Request $request, RecordDeletion $deletion, string $resource, int $id): RedirectResponse|JsonResponse
     {
         $this->definition($resource);
         $data = $request->validate(['reason' => 'required|string|min:10|max:1000']);
         $deletion->delete($resource, $id, $data['reason']);
 
-        return redirect()->route('management', $resource)->with('status', 'Registro eliminado. La bitácora conserva el motivo y el historial vinculado permanece disponible.');
+        $message = 'Registro eliminado. La bitácora conserva el motivo y el historial vinculado permanece disponible.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'resource' => $resource,
+                'id' => $id,
+                'message' => $message,
+                'redirect' => route('management', $resource),
+            ]);
+        }
+
+        return redirect()->route('management', $resource)->with('status', $message);
     }
 
     public function transition(Request $request, int $cycle): RedirectResponse

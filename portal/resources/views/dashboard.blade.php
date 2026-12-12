@@ -1,5 +1,13 @@
 <x-layout title="Inicio">
-    <div class="page-heading"><h1>Hola, {{ explode(' ', auth()->user()->name)[0] }}</h1></div>
+    <div class="page-heading">
+        <div>
+            <h1>Hola, {{ explode(' ', auth()->user()->name)[0] }}</h1>
+            <p class="page-subtitle">Resumen operativo del internado rotatorio y accesos rápidos a tus módulos.</p>
+        </div>
+        @if(!empty($actions[0]))
+            <a class="button" href="{{ route($actions[0][1]) }}">{{ $actions[0][0] }} →</a>
+        @endif
+    </div>
     <div class="module-grid">
         @foreach($actions as [$label, $route, $description])
             <a class="module" href="{{ route($route) }}"><h2>{{ $label }}</h2><p>{{ $description }}</p></a>
@@ -8,6 +16,7 @@
     <div class="stats">
         @foreach($stats as $label => $count)<div class="stat"><small>{{ $label }}</small><strong>{{ $count }}</strong></div>@endforeach
     </div>
+    <x-top-interns :interns="$topInterns" />
     <section class="card">
         <div class="card-head"><h2>{{ $manager ? 'Asignaciones recientes' : 'Mis rotes' }}</h2><a href="{{ route('clinical') }}">Ver seguimiento</a></div>
         <div class="table-wrap"><table>

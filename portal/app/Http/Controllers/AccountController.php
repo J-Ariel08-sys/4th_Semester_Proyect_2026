@@ -28,7 +28,9 @@ class AccountController extends Controller
         $data = $request->validate(['phone' => 'nullable|string|max:40', 'current_password' => 'required|current_password', 'password' => ['nullable', 'confirmed', 'max:255', Password::min(12)->letters()->numbers()], 'role' => 'prohibited', 'eligible' => 'prohibited', 'merit' => 'prohibited', 'academic_average' => 'prohibited']);
         DB::transaction(function () use ($request, $data) {
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
-            $user->phone = $data['phone'] ?? null;
+            if (array_key_exists('phone', $data)) {
+                $user->phone = $data['phone'];
+            }
             if (! empty($data['password'])) {
                 $user->password = Hash::make($data['password']);
                 $user->forceFill(AccountAccess::revoke($user));

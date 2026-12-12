@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'quarkus' => [
+        'url' => env('QUARKUS_OPTIMIZER_URL'),
+    ],
+
 ];

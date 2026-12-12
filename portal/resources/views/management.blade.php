@@ -8,9 +8,12 @@
 @endphp
 <x-layout :title="$title">
     <div class="page-heading">
-        <h1>{{ $title }}</h1>
+        <div>
+            <h1>{{ $title }}</h1>
+            <p class="page-subtitle">{{ $showEditor ? 'Completa y guarda los datos validados directamente en PostgreSQL.' : 'Administra, filtra y actualiza los registros activos del módulo.' }}</p>
+        </div>
         @if(!$showEditor && $canCreate)
-            <a class="button" href="{{ route('management', ['resource' => $resource, 'nuevo' => 1]) }}">{{ $createLabel }}</a>
+            <a class="button" href="{{ route('management', ['resource' => $resource, 'nuevo' => 1]) }}">+ {{ $createLabel }}</a>
         @endif
     </div>
     @if($showEditor)
@@ -18,7 +21,7 @@
             @if($edit && $definition['table'] === 'users')
                 <p class="record-name">{{ $edit->name }} · {{ $edit->email }} · {{ ucfirst($edit->role) }}</p>
             @endif
-            <form method="post" action="{{ route('management.save', [$resource, $edit?->id]) }}">
+            <form method="post" action="{{ route('management.save', [$resource, $edit?->id]) }}" data-api-form>
                 @csrf
                 <div class="form-grid">
                     @foreach($definition['fields'] as $field => $label)
@@ -29,10 +32,20 @@
                         @elseif(isset($choices[$field]))
                             @php($isInternCohort = $resource === 'internos' && $field === 'cohort_id')
                             <label>{{ $label }}<select name="{{ $field }}" @required(! $isInternCohort && ($field !== 'cohort_id' || $resource === 'requisitos'))>@if(! $isInternCohort)<option value="">Selecciona una opción</option>@endif @foreach($choices[$field] as $option => $text)<option value="{{ $option }}" @selected((string) old($field, $isInternCohort ? ((bool) $value ? '1' : '0') : $value) === (string) $option)>{{ $text }}</option>@endforeach</select></label>
+                        @elseif($field === 'entry_year')
+                            @php($currentYear = now()->year)
+                            <label>{{ $label }}
+                                <select name="entry_year" required>
+                                    @for($y = $currentYear; $y <= $currentYear + 15; $y++)
+                                        <option value="{{ $y }}" @selected((int) old('entry_year', $value ?: $currentYear) === $y)>{{ $y }}</option>
+                                    @endfor
+                                </select>
+                            </label>
                         @else
                             @php($type = match($field) {'email' => 'email', 'academic_average', 'merit', 'capacity', 'reserve', 'supervision_limit', 'entry_year', 'min_days', 'required_blocks', 'tutors_count', 'lambda_e1', 'lambda_e2', 'lambda_e3', 'mu_without_interns', 'mu_with_interns' => 'number', 'starts_on', 'ends_on', 'agreement_until' => 'date', 'opens_at', 'closes_at' => 'datetime-local', default => 'text'})
                             @php($decimalFields = ['academic_average', 'lambda_e1', 'lambda_e2', 'lambda_e3', 'mu_without_interns', 'mu_with_interns'])
-                            <label>{{ $label }}<input type="{{ $type }}" name="{{ $field }}" value="{{ old($field, $value) }}" @if($type === 'number') min="{{ in_array($field, ['min_days', 'required_blocks', 'supervision_limit', 'tutors_count']) ? 1 : (in_array($field, ['lambda_e1', 'lambda_e2', 'lambda_e3', 'mu_without_interns', 'mu_with_interns']) ? '0.1' : 0) }}" step="{{ in_array($field, $decimalFields) ? '0.01' : '1' }}" @if(in_array($field, ['academic_average', 'merit'])) max="100" @endif @elseif($type === 'date') min="{{ now()->toDateString() }}" @elseif($type === 'datetime-local') min="{{ now()->format('Y-m-d\TH:i') }}" @endif @required($field !== 'phone')></label>
+                            @php($onlyLetters = in_array($resource, ['especialidades', 'usuarios'], true) && $field === 'name')
+                            <label>{{ $label }}<input type="{{ $type }}" name="{{ $field }}" value="{{ old($field, $value) }}" @if($onlyLetters) data-only-letters pattern="[A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]+" title="Solo letras y espacios (sin números ni símbolos)" @endif @if($type === 'number') min="{{ in_array($field, ['min_days', 'required_blocks', 'supervision_limit', 'tutors_count']) ? 1 : (in_array($field, ['lambda_e1', 'lambda_e2', 'lambda_e3', 'mu_without_interns', 'mu_with_interns']) ? '0.1' : 0) }}" step="{{ in_array($field, $decimalFields) ? '0.01' : '1' }}" @if(in_array($field, ['academic_average', 'merit'])) max="100" @endif @elseif($type === 'date') min="{{ now()->toDateString() }}" @elseif($type === 'datetime-local') min="{{ now()->format('Y-m-d\TH:i') }}" @endif @required($field !== 'phone')></label>
                         @endif
                     @endforeach
                     @if($resource === 'usuarios')
@@ -55,7 +68,7 @@
             @if($edit)
                 <details class="deletion-form" @if($errors->hasAny(['reason', 'eliminar'])) open @endif>
                     <summary>Eliminar registro</summary>
-                    <form method="post" action="{{ route('management.destroy', [$resource, $edit->id]) }}" data-confirm="¿Eliminar este registro?">
+                    <form method="post" action="{{ route('management.destroy', [$resource, $edit->id]) }}" data-confirm="¿Eliminar este registro?" data-api-form>
                         @csrf @method('DELETE')
                         <p class="help">El historial se conserva. @if($definition['table'] === 'users') La cuenta perderá el acceso al portal. @endif</p>
                         <label>Motivo<textarea name="reason" minlength="10" maxlength="1000" required>{{ old('reason') }}</textarea></label>
@@ -68,11 +81,18 @@
         <section class="card">
             @if($definition['table'] === 'users')
                 <form class="record-search" method="get" action="{{ route('management', $resource) }}" role="search">
-                    <label>Buscar cuentas
-                        <input type="search" name="buscar" maxlength="120" value="{{ $search }}" placeholder="Nombre, correo o matrícula">
+                    <label>Filtrar por
+                        <select name="filtro">
+                            @foreach($filterOptions as $key => $label)
+                                <option value="{{ $key }}" @selected($filter === $key)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label>Término de búsqueda
+                        <input type="search" name="buscar" maxlength="120" value="{{ $search }}" placeholder="Escribe el valor a buscar...">
                     </label>
                     <button class="button secondary">Buscar</button>
-                    @if($search !== '')
+                    @if($search !== '' || $filter !== 'todos')
                         <a href="{{ route('management', $resource) }}">Limpiar</a>
                     @endif
                 </form>

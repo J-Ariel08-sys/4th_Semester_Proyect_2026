@@ -1,5 +1,11 @@
 <x-layout title="Inicio">
-    <div class="page-heading"><h1>Inicio</h1></div>
+    <div class="page-heading">
+        <div>
+            <h1>Inicio</h1>
+            <p class="page-subtitle">Panel global de administración, cuentas y rendimiento académico del internado.</p>
+        </div>
+        <a class="button" href="{{ route('management', 'usuarios') }}">Gestionar cuentas →</a>
+    </div>
     <div class="module-grid">
         <a class="module" href="{{ route('management', 'usuarios') }}">
             <h2>Cuentas de usuario</h2>
@@ -24,4 +30,5 @@
         </div>
         <a href="{{ route('audit', ['access' => 1]) }}">Ver accesos y bloqueos</a>
     </section>
+    <x-top-interns :interns="$topInterns" />
 </x-layout>

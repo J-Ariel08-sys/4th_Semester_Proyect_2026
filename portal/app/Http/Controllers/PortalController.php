@@ -8,10 +8,35 @@ use Illuminate\Support\Facades\DB;
 
 class PortalController extends Controller
 {
+    public static function topInterns()
+    {
+        return DB::table('users')
+            ->leftJoin('cohorts', 'cohorts.id', '=', 'users.cohort_id')
+            ->whereNull('users.deleted_at')
+            ->where('users.role', 'interno')
+            ->where('users.active', true)
+            ->select(
+                'users.id',
+                'users.name',
+                'users.matricula',
+                'users.academic_average',
+                'users.merit',
+                'users.eligible',
+                'cohorts.name as cohort'
+            )
+            ->orderByDesc('users.academic_average')
+            ->orderByDesc('users.merit')
+            ->orderBy('users.name')
+            ->limit(10)
+            ->get();
+    }
+
     public function index(): View
     {
+        $topInterns = self::topInterns();
+
         if (auth()->user()->role === 'administrador') {
-            return view('admin-dashboard', ['users' => DB::table('users')->whereNull('deleted_at')->count(), 'pending' => DB::table('users')->whereNull('deleted_at')->whereNull('activated_at')->count(), 'approvalPending' => DB::table('users')->whereNull('deleted_at')->where('role', '!=', 'administrador')->whereNull('access_approved_at')->count(), 'failed' => DB::table('audit_logs')->where('action', 'sesion.fallida')->where('created_at', '>=', now()->subDay())->count()]);
+            return view('admin-dashboard', ['users' => DB::table('users')->whereNull('deleted_at')->count(), 'pending' => DB::table('users')->whereNull('deleted_at')->whereNull('activated_at')->count(), 'approvalPending' => DB::table('users')->whereNull('deleted_at')->where('role', '!=', 'administrador')->whereNull('access_approved_at')->count(), 'failed' => DB::table('audit_logs')->where('action', 'sesion.fallida')->where('created_at', '>=', now()->subDay())->count(), 'topInterns' => $topInterns]);
         }
         $manager = (auth()->user()->managesAcademics());
         $assignments = ClinicalController::assignments()->get();
@@ -25,7 +50,7 @@ class PortalController extends Controller
         $actions = match (auth()->user()->role) {
             'coordinador' => [
                 ['Postulación y rotes', 'rotations', 'Revisar y publicar asignaciones.'],
-                ['Panel IO', 'io.dashboard', 'Teoría de Colas (M/M/s) y Cadenas de Markov.'],
+                ['Escenarios', 'io.dashboard', 'Teoría de Colas (M/M/s) y Cadenas de Markov.'],
                 ['Seguimiento clínico', 'clinical', 'Revisar evaluaciones e incidencias.'],
             ],
             'tutor' => [
@@ -42,7 +67,7 @@ class PortalController extends Controller
 
         $notifications = auth()->user()->notifications()->limit(8)->get();
 
-        return view('dashboard', compact('manager', 'assignments', 'stats', 'actions', 'notifications'));
+        return view('dashboard', compact('manager', 'assignments', 'stats', 'actions', 'notifications', 'topInterns'));
     }
 
     public function audit(): View

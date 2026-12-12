@@ -147,7 +147,7 @@ class OperationsResearchController extends Controller
         return response()->json($this->buildPayload($hospitalId, $cycleId));
     }
 
-    public function updateQueueingParams(Request $request): RedirectResponse
+    public function updateQueueingParams(Request $request): RedirectResponse|JsonResponse
     {
         $data = $request->validate([
             'hospital_id' => ['required', 'integer', Rule::exists('hospitals', 'id')->whereNull('deleted_at')],
@@ -176,18 +176,35 @@ class OperationsResearchController extends Controller
             's' => (int) $data['tutors_count'],
         ]);
 
+        $message = 'Parámetros de Teoría de Colas (M/M/s) actualizados y recalculados.';
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'dashboard' => $this->buildPayload((int) $data['hospital_id']),
+            ]);
+        }
+
         return redirect()
             ->to(route('io.dashboard', ['hospital_id' => $data['hospital_id']]).'#io-colas')
-            ->with('status', 'Parámetros de Teoría de Colas (M/M/s) actualizados y recalculados.');
+            ->with('status', $message);
     }
 
-    public function updateMarkovConfig(Request $request): RedirectResponse
+    public function updateMarkovConfig(Request $request): RedirectResponse|JsonResponse
     {
         if ($request->boolean('reset')) {
             DB::table('settings')->where('key', self::MARKOV_SETTINGS_KEY)->delete();
             Audit::record('markov.config_restablecida', []);
+            $message = 'Matriz de transición P y umbrales de Markov restablecidos a los valores por defecto.';
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'ok' => true,
+                    'message' => $message,
+                    'dashboard' => $this->buildPayload(),
+                ]);
+            }
 
-            return back()->with('status', 'Matriz de transición P y umbrales de Markov restablecidos a los valores por defecto.');
+            return back()->with('status', $message);
         }
 
         $data = $request->validate([
@@ -231,10 +248,19 @@ class OperationsResearchController extends Controller
             'umbral_rojo' => $payload['umbral_rojo'],
         ]);
 
-        return back()->with('status', 'Parámetros de Cadenas de Markov (matriz P y umbrales) guardados y recalculados.');
+        $message = 'Parámetros de Cadenas de Markov (matriz P y umbrales) guardados y recalculados.';
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'dashboard' => $this->buildPayload(),
+            ]);
+        }
+
+        return back()->with('status', $message);
     }
 
-    public function storeMonthlyState(Request $request): RedirectResponse
+    public function storeMonthlyState(Request $request): RedirectResponse|JsonResponse
     {
         $data = $request->validate([
             'year_month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
@@ -274,16 +300,34 @@ class OperationsResearchController extends Controller
             ]);
         });
 
-        return back()->with('status', "Cierre mensual {$data['year_month']} ({$data['state']}) registrado. Matriz de Markov y semáforo actualizados.");
+        $message = "Cierre mensual {$data['year_month']} ({$data['state']}) registrado. Matriz de Markov y semáforo actualizados.";
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'dashboard' => $this->buildPayload(),
+            ]);
+        }
+
+        return back()->with('status', $message);
     }
 
-    public function deleteMonthlyState(int $id): RedirectResponse
+    public function deleteMonthlyState(Request $request, int $id): RedirectResponse|JsonResponse
     {
         $row = DB::table('monthly_network_states')->find($id);
         abort_unless($row, 404);
         DB::table('monthly_network_states')->where('id', $id)->delete();
         Audit::record('markov.cierre_eliminado', ['mes' => $row->period_month, 'estado' => $row->state]);
 
-        return back()->with('status', "Registro mensual {$row->period_month} eliminado. Cadena de Markov recalculada.");
+        $message = "Registro mensual {$row->period_month} eliminado. Cadena de Markov recalculada.";
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'dashboard' => $this->buildPayload(),
+            ]);
+        }
+
+        return back()->with('status', $message);
     }
 }

@@ -21,6 +21,7 @@ x-demo-app: &demo-app
     MAIL_MAILER: smtp
     ALLOWED_EMAIL_DOMAINS: ""
     QUEUE_CONNECTION: database
+    QUARKUS_OPTIMIZER_URL: http://optimizer-quarkus:8080
   volumes:
     - demo_storage:/app/storage
   depends_on:
@@ -73,6 +74,14 @@ services:
   scheduler:
     <<: *demo-app
     command: [php, artisan, schedule:work, --no-interaction]
+  optimizer-quarkus:
+    image: siclin-optimizer-quarkus:local
+    ports: ['127.0.0.1:8081:8080']
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 volumes:
   demo_pgdata:
   demo_storage:

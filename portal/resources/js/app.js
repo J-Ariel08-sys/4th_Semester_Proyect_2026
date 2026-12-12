@@ -33,13 +33,26 @@ document.querySelectorAll('[data-rubric-toggle]').forEach(toggle => {
   });
 });
 const navToggle = document.querySelector('.nav-toggle');
+const isMobileNav = () => window.matchMedia('(max-width: 1100px)').matches;
 navToggle?.addEventListener('click', () => {
-  const expanded = navToggle.getAttribute('aria-expanded') !== 'true';
-  navToggle.setAttribute('aria-expanded', String(expanded));
-  document.querySelector('#navigation').classList.toggle('open', expanded);
+  if (isMobileNav()) {
+    const open = document.body.classList.toggle('sidebar-open');
+    navToggle.setAttribute('aria-expanded', String(open));
+  } else {
+    const collapsed = document.body.classList.toggle('sidebar-collapse');
+    navToggle.setAttribute('aria-expanded', String(!collapsed));
+  }
+});
+document.querySelector('[data-sidebar-close]')?.addEventListener('click', () => {
+  document.body.classList.remove('sidebar-open');
+  navToggle?.setAttribute('aria-expanded', 'false');
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && navToggle?.getAttribute('aria-expanded') === 'true') { navToggle.click(); navToggle.focus(); }
+  if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
+    document.body.classList.remove('sidebar-open');
+    navToggle?.setAttribute('aria-expanded', 'false');
+    navToggle?.focus();
+  }
 });
 document.querySelectorAll('[data-run-status]').forEach(async element => {
   const poll = async () => {
@@ -58,6 +71,7 @@ document.querySelectorAll('[data-run-status]').forEach(async element => {
 const themeButtons = document.querySelectorAll('[data-theme-toggle]');
 function renderThemeButtons() {
   const dark = document.documentElement.dataset.theme === 'dark';
+  document.body.classList.toggle('dark-mode', dark);
   themeButtons.forEach(button => {
     button.textContent = dark ? 'Modo claro' : 'Modo oscuro';
     button.setAttribute('aria-pressed', String(dark));
@@ -87,7 +101,6 @@ if (topbar && 'ResizeObserver' in window) {
   new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-height', `${topbar.offsetHeight}px`)).observe(topbar);
 }
 
-// Investigación Operativa: actualización dinámica desde /api/dashboard-io
 (function initOperationsResearch() {
   const sections = document.querySelectorAll('[data-io-module]');
   if (!sections.length) return;
@@ -106,8 +119,8 @@ if (topbar && 'ResizeObserver' in window) {
     const setInput = (key, val) => document.querySelectorAll(`[data-io-input="${key}"]`).forEach(el => { if (val !== null && val !== undefined) el.value = val; });
     setInput('hospital_id', colas.hospital_id);
     setInput('tutors_count', colas.s_tutores);
-    setInput('mu_without_interns', colas.mu_sin_interns);
-    setInput('mu_with_interns', colas.mu_con_interns);
+    setInput('mu_without_interns', colas.mu_sin_internos);
+    setInput('mu_with_interns', colas.mu_con_internos);
     if (colas.escenarios?.E1) setInput('lambda_e1', colas.escenarios.E1.lambda);
     if (colas.escenarios?.E2) setInput('lambda_e2', colas.escenarios.E2.lambda);
     if (colas.escenarios?.E3) setInput('lambda_e3', colas.escenarios.E3.lambda);
@@ -203,5 +216,200 @@ if (topbar && 'ResizeObserver' in window) {
       const select = document.querySelector('[data-io-hospital-select]');
       refreshDashboard(select ? select.value : null);
     });
+  });
+
+  const initialSelect = document.querySelector('[data-io-hospital-select]');
+  refreshDashboard(initialSelect ? initialSelect.value : null);
+
+  sections.forEach(section => {
+    section.querySelectorAll('form').forEach(form => {
+      form.addEventListener('submit', async event => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const body = new FormData(form);
+        const submitter = event.submitter;
+        if (submitter && submitter.name) {
+          body.append(submitter.name, submitter.value);
+        }
+        try {
+          const response = await fetch(form.action, {
+            method: (form.method || 'POST').toUpperCase(),
+            headers: {
+              Accept: 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+            },
+            body,
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const messages = data.errors
+              ? Object.values(data.errors).flat()
+              : [data.message || 'No se pudo procesar la solicitud.'];
+            showAjaxNotice('error', messages);
+            return;
+          }
+          if (data.dashboard) {
+            renderQueueing(data.dashboard);
+            renderMarkov(data.dashboard);
+          }
+          showAjaxNotice('success', [data.message || 'Cambios guardados y recalculados.']);
+          // Si se agregó o eliminó un cierre mensual, recargar la tabla histórica
+          if (form.action.includes('estado-mensual')) {
+            setTimeout(() => window.location.reload(), 600);
+          }
+        } catch {
+          form.submit();
+        }
+      });
+    });
+  });
+})();
+
+function showAjaxNotice(type, messages) {
+  const main = document.querySelector('#contenido');
+  if (!main) return;
+  main.querySelectorAll('.ajax-notice').forEach(el => el.remove());
+  const box = document.createElement('div');
+  box.className = `notice ${type === 'error' ? 'error' : 'success'} ajax-notice`;
+  box.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  if (type === 'error') {
+    const ul = document.createElement('ul');
+    messages.forEach(msg => {
+      const li = document.createElement('li');
+      li.textContent = msg;
+      ul.appendChild(li);
+    });
+    const strong = document.createElement('strong');
+    strong.textContent = 'Revisa los datos';
+    box.append(strong, ul);
+  } else {
+    box.textContent = messages[0] || 'Operación completada.';
+  }
+  main.prepend(box);
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+(function initLiveApiServices() {
+  const main = document.querySelector('#contenido[data-page-api]');
+  const apiUrl = main?.dataset.pageApi;
+  if (apiUrl) {
+    fetch(apiUrl, {
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(payload => {
+        if (!payload || !payload.ok) return;
+        if (typeof payload.total === 'number') {
+          const countEl = document.querySelector('.record-count');
+          if (countEl) {
+            countEl.textContent = `${payload.total} ${payload.total === 1 ? 'registro' : 'registros'}`;
+          }
+        }
+        if (payload.stats && typeof payload.stats === 'object') {
+          const statCards = document.querySelectorAll('.stats .stat');
+          const entries = Object.entries(payload.stats);
+          statCards.forEach((card, idx) => {
+            if (!entries[idx]) return;
+            const strong = card.querySelector('strong');
+            if (strong) strong.textContent = String(entries[idx][1]);
+          });
+        }
+      })
+      .catch(() => {});
+  }
+
+  document.querySelectorAll('[data-quarkus-status]').forEach(async badge => {
+    try {
+      const res = await fetch(badge.dataset.quarkusStatus, {
+        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'UP') {
+        badge.classList.remove('neutral');
+        badge.textContent = `Motor Quarkus: Activo · ${data.engine || 'quarkus'} (Java ${data.java_version || '21'})`;
+      } else {
+        badge.textContent = `Motor local PHP (Quarkus: ${data.status || 'sin conexión'})`;
+      }
+    } catch {
+      badge.textContent = 'Motor local PHP (Quarkus no disponible)';
+    }
+  });
+
+  document.querySelectorAll('form[data-api-form]').forEach(form => {
+    form.addEventListener('submit', async event => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+      const body = new FormData(form);
+      try {
+        const response = await fetch(form.action, {
+          method: (form.method || 'POST').toUpperCase(),
+          headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+          },
+          body,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const messages = data.errors
+            ? Object.values(data.errors).flat()
+            : [data.message || 'No se pudo guardar el registro.'];
+          showAjaxNotice('error', messages);
+          return;
+        }
+        showAjaxNotice('success', [data.message || 'Registro guardado correctamente.']);
+        if (data.redirect) {
+          setTimeout(() => { window.location.href = data.redirect; }, 450);
+        }
+      } catch {
+        form.submit();
+      }
+    });
+  });
+})();
+
+(function initStrictInputGuards() {
+  document.addEventListener('keydown', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.type === 'number') {
+      if (['-', '+', 'e', 'E'].includes(event.key)) {
+        event.preventDefault();
+      }
+      const step = target.getAttribute('step') || '1';
+      if (step === '1' && (event.key === '.' || event.key === ',')) {
+        event.preventDefault();
+      }
+    }
+    if (target.hasAttribute('data-only-letters')) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length > 1) return;
+      if (!/^[A-Za-zÁÉÍÓÚáéíóúÑñÜü ]$/.test(event.key)) {
+        event.preventDefault();
+      }
+    }
+  });
+
+  document.addEventListener('input', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.type === 'number') {
+      const val = target.value;
+      if (val !== '' && Number(val) < 0) {
+        target.value = val.replace(/-/g, '');
+      }
+    }
+    if (target.hasAttribute('data-only-letters')) {
+      const cleaned = target.value.replace(/[^A-Za-zÁÉÍÓÚáéíóúÑñÜü ]+/g, '');
+      if (target.value !== cleaned) {
+        target.value = cleaned;
+      }
+    }
   });
 })();

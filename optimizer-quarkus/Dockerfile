@@ -1,11 +1,16 @@
-FROM maven:3.9-eclipse-temurin-21 AS build
-WORKDIR /app
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
+WORKDIR /workspace
 COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
 COPY src src
-RUN mvn -B package -DskipTests
-FROM eclipse-temurin:21-jre
+RUN mvn -B -q package -DskipTests
+
+FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-COPY --from=build /app/target/quarkus-app/ ./
-EXPOSE 8081
-USER 1001
-ENTRYPOINT ["java", "-Dquarkus.http.host=0.0.0.0", "-jar", "quarkus-run.jar"]
+RUN apk add --no-cache wget
+COPY --from=build /workspace/target/quarkus-app/lib/ /app/lib/
+COPY --from=build /workspace/target/quarkus-app/*.jar /app/
+COPY --from=build /workspace/target/quarkus-app/app/ /app/app/
+COPY --from=build /workspace/target/quarkus-app/quarkus/ /app/quarkus/
+EXPOSE 8080
+CMD ["java", "-Dquarkus.http.host=0.0.0.0", "-jar", "/app/quarkus-run.jar"]

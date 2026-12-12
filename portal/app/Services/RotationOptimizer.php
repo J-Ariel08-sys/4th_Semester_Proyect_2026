@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use SplQueue;
+use Throwable;
 
 /** Successive shortest augmenting paths: maximum coverage, then minimum cost. */
 class RotationOptimizer
@@ -27,6 +30,27 @@ class RotationOptimizer
     {
         $started = hrtime(true);
         $this->validate($input);
+
+        $quarkusUrl = rtrim((string) config('services.quarkus.url', ''), '/');
+        if ($quarkusUrl !== '') {
+            try {
+                $response = Http::timeout(max(15, ($input['segundos'] ?? 10) + 10))
+                    ->acceptJson()
+                    ->post($quarkusUrl.'/api/optimizar/rotes', $input);
+
+                if ($response->successful() && is_array($response->json('asignaciones'))) {
+                    return $response->json();
+                }
+                Log::warning('Quarkus optimizer returned non-success status; falling back to PHP solver.', [
+                    'status' => $response->status(),
+                ]);
+            } catch (Throwable $e) {
+                Log::warning('Quarkus optimizer unreachable; falling back to PHP solver.', [
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $this->graph = []; $this->edges = [];
         $source = 0; $next = 1; $internNodes = []; $placeNodes = []; $tutorNodes = []; $choices = [];
         $policy = $input['politica'];

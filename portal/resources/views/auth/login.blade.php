@@ -9,7 +9,5 @@
             <x-password-field autocomplete="current-password" :required="true" />
             <button>Ingresar al portal</button>
         </form>
-        <a class="recovery-link" href="{{ route('password.request') }}">Olvidé mi contraseña</a>
-        <p class="help">Si tu cuenta es nueva, necesita una contraseña definida y la habilitación de Coordinación para ingresar.</p>
     </section>
 </x-layout>

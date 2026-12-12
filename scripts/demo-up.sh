@@ -10,6 +10,7 @@ compose=(docker compose -p siclin-demo -f docker-compose.demo.yml)
 "${compose[@]}" config --quiet
 docker compose build app
 docker compose build web
+docker compose build optimizer-quarkus
 "${compose[@]}" up -d --wait --wait-timeout 180
 "${compose[@]}" stop queue-mail queue-optimization scheduler
 trap '"${compose[@]}" start queue-mail queue-optimization scheduler >/dev/null' EXIT

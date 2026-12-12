@@ -3,6 +3,7 @@ x-app: &app
   env_file: .env
   environment:
     DB_HOST: postgres-db
+    QUARKUS_OPTIMIZER_URL: http://optimizer-quarkus:8080
   volumes:
     - portal_storage:/app/storage
   depends_on:
@@ -76,6 +77,18 @@ services:
   scheduler:
     <<: *app
     command: [php, artisan, schedule:work, --no-interaction]
+  optimizer-quarkus:
+    image: siclin-optimizer-quarkus:local
+    build:
+      context: ./optimizer-quarkus
+    ports:
+      - '127.0.0.1:${QUARKUS_PORT:-8080}:8080'
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
 volumes:
   pgdata:
   portal_storage:

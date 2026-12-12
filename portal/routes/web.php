@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\ApiController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ClinicalController;
 use App\Http\Controllers\ManagementController;
@@ -9,7 +10,6 @@ use App\Http\Controllers\OtpController;
 use App\Http\Controllers\PortalController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RotationController;
-use App\Http\Controllers\ScenarioController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\SwapController;
 use Illuminate\Support\Facades\Route;
@@ -28,25 +28,29 @@ Route::middleware('guest')->group(function () {
 Route::get('/verificar/{token}', [ReportController::class, 'verify'])->middleware('throttle:30,1,report-verify:')->name('reports.verify');
 Route::middleware(['auth', 'role:administrador,coordinador,tutor,interno'])->group(function () {
     Route::get('/panel', [PortalController::class, 'index'])->name('dashboard');
+    Route::get('/api/panel/resumen', [ApiController::class, 'panelResumen'])->name('api.panel.resumen');
+    Route::get('/api/quarkus/estado', [ApiController::class, 'quarkusEstado'])->name('api.quarkus.status');
     Route::get('/mi-cuenta', [AccountController::class, 'index'])->name('account');
     Route::post('/mi-cuenta', [AccountController::class, 'update'])->name('account.update');
-    Route::view('/ayuda', 'help')->name('help');
     Route::post('/notificaciones/{notification}/leer', [PortalController::class, 'readNotification'])->name('notifications.read');
     Route::post('/salir', [AuthController::class, 'logout'])->name('logout');
     Route::middleware('role:administrador')->group(function () {
         Route::get('/bitacora', [PortalController::class, 'audit'])->name('audit');
         Route::view('/permisos', 'permissions')->name('permissions');
-        Route::get('/configuracion', [AccountController::class, 'settings'])->name('settings');
-        Route::post('/configuracion', [AccountController::class, 'saveSettings'])->name('settings.save');
         Route::post('/usuarios/{user}/activar', [AccountController::class, 'activation'])->name('users.activate');
     });
     Route::middleware('role:administrador,coordinador')->group(function () {
+        Route::get('/api/gestion/{resource}', [ApiController::class, 'gestionIndex'])->name('api.management.index');
         Route::get('/gestion/{resource}', [ManagementController::class, 'index'])->name('management');
         Route::get('/gestion/{resource}/{id}/editar', [ManagementController::class, 'index'])->name('management.edit');
         Route::delete('/gestion/{resource}/{id}', [ManagementController::class, 'destroy'])->name('management.destroy');
         Route::post('/gestion/{resource}/{id?}', [ManagementController::class, 'save'])->name('management.save');
     });
     Route::middleware('role:coordinador,tutor,interno')->group(function () {
+        Route::get('/api/rotes', [ApiController::class, 'rotesIndex'])->name('api.rotations.index');
+        Route::get('/api/seguimiento', [ApiController::class, 'seguimientoIndex'])->name('api.clinical.index');
+        Route::get('/api/reportes', [ApiController::class, 'reportesIndex'])->name('api.reports.index');
+        Route::get('/api/guardias', [ApiController::class, 'guardiasIndex'])->name('api.shifts.index');
         Route::get('/rotes', [RotationController::class, 'index'])->name('rotations');
         Route::get('/seguimiento', [ClinicalController::class, 'index'])->name('clinical');
         Route::post('/seguimiento/{assignment}/incidencias', [ClinicalController::class, 'incident'])->name('incidents.store');
@@ -85,8 +89,9 @@ Route::middleware(['auth', 'role:administrador,coordinador,tutor,interno'])->gro
         Route::post('/guardias/lotes/{batch}/aprobar', [ShiftController::class, 'approve'])->name('shifts.approve');
         Route::post('/reportes/{cycle}/generar', [ReportController::class, 'create'])->name('reports.create');
         Route::post('/rubrica', [AccountController::class, 'rubric'])->name('rubric.save');
-        Route::get('/panel-io', [OperationsResearchController::class, 'index'])->name('io.dashboard');
-        Route::redirect('/investigacion-operativa', '/panel-io');
+        Route::get('/escenarios', [OperationsResearchController::class, 'index'])->name('io.dashboard');
+        Route::redirect('/panel-io', '/escenarios');
+        Route::redirect('/investigacion-operativa', '/escenarios');
         Route::get('/api/dashboard-io', [OperationsResearchController::class, 'dashboardApi'])->name('io.dashboard.api');
         Route::post('/panel-io/colas', [OperationsResearchController::class, 'updateQueueingParams'])->name('io.queueing.save');
         Route::post('/panel-io/markov-config', [OperationsResearchController::class, 'updateMarkovConfig'])->name('io.markov.config');

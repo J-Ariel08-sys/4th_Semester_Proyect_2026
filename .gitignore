@@ -8,3 +8,5 @@
 /tests/browser/node_modules/
 /tests/browser/test-results/
 /tests/browser/playwright-report/
+optimizer-quarkus/target/
+*.dump

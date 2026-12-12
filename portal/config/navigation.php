@@ -4,12 +4,11 @@ $navigation = [
     'administrador' => [
         'Usuarios y permisos' => [['Cuentas de usuario', 'management', 'usuarios'], ['Roles y permisos', 'permissions']],
         'Seguridad' => [['Bitácora', 'audit'], ['Accesos y bloqueos', 'audit', null, '?access=1']],
-        'Configuración' => [['Configuración', 'settings']],
     ],
     'coordinador' => [
         'Registro' => [['Habilitar cuentas', 'management', 'habilitaciones'], ['Internos', 'management', 'internos'], ['Cohortes', 'management', 'cohortes'], ['Requisitos', 'management', 'requisitos'], ['Hospitales', 'management', 'hospitales'], ['Especialidades', 'management', 'especialidades'], ['Cupos', 'management', 'plazas'], ['Convocatorias', 'management', 'convocatorias']],
         'Rotes' => [['Rotes', 'rotations']],
-        'Panel IO' => [['Panel IO', 'io.dashboard']],
+        'Escenarios' => [['Escenarios', 'io.dashboard']],
         'Guardias y tutores' => [['Calendario de guardias', 'shifts'], ['Tutores', 'management', 'tutores']],
         'Seguimiento' => [['Seguimiento', 'clinical']],
         'Reportes' => [['Reportes', 'reports']],

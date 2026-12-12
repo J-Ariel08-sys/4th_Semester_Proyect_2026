@@ -73,8 +73,28 @@ class OperationsResearchTest extends TestCase
         $coordinator = $this->user('coordinador');
         $intern = $this->user('interno');
 
-        // Escenarios route is removed
-        $this->actingAs($coordinator)->get('/escenarios')->assertNotFound();
+        // Ayuda route is removed; Escenarios now hosts IO (Colas + Markov)
+        $this->actingAs($coordinator)->get('/ayuda')->assertNotFound();
+        $this->actingAs($coordinator)->get('/escenarios')
+            ->assertOk()
+            ->assertSee('Capacidad y Descongestión Hospitalaria')
+            ->assertSee('Semáforo Predictivo de Contingencias y Proyección a 6 Meses')
+            ->assertDontSee('Matriz de Pagos y Política Recomendada');
+
+        // Strict validations: entry_year >= current year, especialidades only letters
+        $this->actingAs($coordinator)->post(route('management.save', 'cohortes'), [
+            'name' => 'Cohorte Pasada',
+            'entry_year' => now()->year - 1,
+            'active' => 1,
+        ])->assertSessionHasErrors('entry_year');
+
+        $this->actingAs($coordinator)->post(route('management.save', 'especialidades'), [
+            'name' => 'Pediatria 2026!',
+        ])->assertSessionHasErrors('name');
+
+        $this->actingAs($coordinator)->post(route('management.save', 'especialidades'), [
+            'name' => 'Neurología Clínica',
+        ])->assertSessionHasNoErrors();
 
         // Intern cannot access IO API
         $this->actingAs($intern)->getJson(route('io.dashboard.api'))->assertForbidden();
